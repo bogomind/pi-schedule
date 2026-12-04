@@ -89,8 +89,12 @@ export function resolveSessionCwd(cwd: string | undefined, root: string): string
   return resolve(root, cwd);
 }
 
+/** A failed session job is run again after these delays; the fourth failure in a row is final. */
+export const RETRY_DELAYS_MS = [5 * 60_000, 15 * 60_000, 30 * 60_000];
+
 /**
- * Optional report hook: `<sessions dir>/../on-session-exit <job name> <ok|error> <exit code|timeout> <log file>`.
+ * Optional report hook: `<sessions dir>/../on-session-exit <job name> <ok|retry|error> <exit code|timeout> <log file>`.
+ * `retry` = this run failed and another attempt is scheduled; `error` = the last attempt failed.
  * A fresh session cannot speak in the chat that scheduled it, so this is where
  * its result goes (e.g. a script that sends the log to Telegram). The hook is
  * run by the detached wrapper itself, so it still reports when the launching
@@ -114,7 +118,8 @@ function report(dir: string, args: string[]): void {
 
 /** sh wrapper: run pi ($0 "$@"), then the report hook, keep pi's exit code. */
 const WRAPPER =
-  '"$0" "$@"; c=$?; if [ -x "$PI_SCHEDULE_HOOK" ]; then if [ "$c" -eq 0 ]; then s=ok; else s=error; fi; ' +
+  '"$0" "$@"; c=$?; if [ -x "$PI_SCHEDULE_HOOK" ]; then if [ "$c" -eq 0 ]; then s=ok; ' +
+  'elif [ "${PI_SCHEDULE_ATTEMPT:-1}" -lt "${PI_SCHEDULE_ATTEMPTS:-1}" ]; then s=retry; else s=error; fi; ' +
   '"$PI_SCHEDULE_HOOK" "$PI_SCHEDULE_JOB_NAME" "$s" "$c" "$PI_SCHEDULE_LOG" >/dev/null 2>&1; fi; exit "$c"';
 
 export function startSession(opts: {
@@ -127,6 +132,9 @@ export function startSession(opts: {
   model?: string;
   tools?: string;
   tier: PrivilegeTier;
+  /** 1-based attempt number and how many attempts there are in all (1 = no retry). */
+  attempt?: number;
+  attempts?: number;
   timeoutMs: number;
   onExit: (code: number | null, run: SessionRun) => void;
 }): SessionRun {
@@ -151,6 +159,8 @@ export function startSession(opts: {
         [CHILD_TIER_ENV]: opts.tier,
         PI_SCHEDULE_HOOK: hookPath(opts.dir),
         PI_SCHEDULE_JOB_NAME: opts.name,
+        PI_SCHEDULE_ATTEMPT: String(opts.attempt ?? 1),
+        PI_SCHEDULE_ATTEMPTS: String(opts.attempts ?? 1),
         PI_SCHEDULE_LOG: log,
       },
     });

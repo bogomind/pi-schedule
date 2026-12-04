@@ -9,6 +9,7 @@
 
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -1349,8 +1350,21 @@ describe("ScheduleRunner — compaction busy-wait", () => {
       expect(h.store.get(job.id, h.project)!.runCount).toBe(1); // still due, not re-fired
 
       expect((await settled(h, job.id)).status).toBe("error");
-      // the wrapper itself ran the report hook with the job name, status and exit code
+      // a failed run of a recurring job reports "retry" and is due again within 5 minutes
+      expect(readFileSync(hookOut, "utf8").trim()).toMatch(/^slow retry 3 .*\.log$/);
+      const after = h.store.get(job.id, h.project)!;
+      expect(after.retries).toBe(1);
+      expect(new Date(after.nextRunAt).getTime()).toBeLessThanOrEqual(new Date("2025-01-01T00:05:02.000Z").getTime());
+
+      // the fourth failure in a row is final: the hook says "error" and the count starts over
+      h.store.upsert({ ...after, retries: 3, nextRunAt: "2025-01-01T00:00:03.000Z" });
+      h.setClock(new Date("2025-01-01T00:00:04.000Z"));
+      rmSync(hookOut);
+      await h.runner.fireDue(h.ctx, { source: "tick" });
+      for (let i = 0; i < 200 && !existsSync(hookOut); i++) await new Promise((r) => setTimeout(r, 25));
+      await new Promise((r) => setTimeout(r, 100));
       expect(readFileSync(hookOut, "utf8").trim()).toMatch(/^slow error 3 .*\.log$/);
+      expect(h.store.get(job.id, h.project)!.retries ?? 0).toBe(0);
     });
 
     it("child process arms its tier and never fires jobs itself", async () => {

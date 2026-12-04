@@ -46,6 +46,7 @@ import { redactSecrets } from "./redact.js";
 import {
   CHILD_RUN_ENV,
   CHILD_TIER_ENV,
+  RETRY_DELAYS_MS,
   resolveSessionCwd,
   runningSession,
   startSession,
@@ -572,6 +573,9 @@ export class ScheduleRunner {
         model: job.model,
         tools: job.tools,
         tier: job.tier ?? DEFAULT_TIER,
+        // a one-off job is not retried; a recurring one gets three more attempts after a failure
+        attempt: (job.retries ?? 0) + 1,
+        attempts: job.schedule.type === "once" ? 1 : RETRY_DELAYS_MS.length + 1,
         timeoutMs: job.timeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS,
         onExit: (code, r) => {
           const failed = code !== 0;
@@ -580,6 +584,7 @@ export class ScheduleRunner {
               `[pi-schedule] session job "${job.name}" exited ${code}; log: ${r.log}`,
             );
           }
+          this.scheduleRetry(job.id, failed);
           this.recordBestEffort({
             runId: opts.runId,
             jobId: job.id,
@@ -917,6 +922,25 @@ export class ScheduleRunner {
       return finalJob;
     } finally {
       handle.release();
+    }
+  }
+
+  /** After a failed session run: run again in 5, 15, then 30 minutes; a success or the fourth failure resets the count. */
+  private scheduleRetry(jobId: string, failed: boolean): void {
+    try {
+      const job = this.opts.store.get(jobId, this.cwd);
+      if (!job || job.schedule.type === "once") return;
+      const n = job.retries ?? 0;
+      if (!failed || n >= RETRY_DELAYS_MS.length) {
+        if (n) this.opts.store.upsert({ ...job, retries: 0 });
+        return;
+      }
+      const at = new Date(this.now().getTime() + (RETRY_DELAYS_MS[n] as number));
+      // only ever pull the next run earlier: a job that is due sooner anyway keeps its own time
+      const next = new Date(job.nextRunAt) < at ? job.nextRunAt : at.toISOString();
+      this.opts.store.upsert({ ...job, retries: n + 1, nextRunAt: next });
+    } catch {
+      // retry bookkeeping is best-effort; the normal schedule still stands
     }
   }
 

@@ -129,6 +129,7 @@ function normalizeJob(raw: ScheduledJob): ScheduledJob {
     cwd: asStr(raw.cwd) || undefined,
     model: asStr(raw.model) || undefined,
     tools: asStr(raw.tools) || undefined,
+    retries: Number.isInteger(raw.retries) && (raw.retries as number) > 0 ? raw.retries : undefined,
     maxRuns,
     terminated: raw.terminated ?? null,
     missedWindow: raw.missedWindow ?? DEFAULT_MISSED_WINDOW,

@@ -143,6 +143,8 @@ export interface ScheduledJob {
   model?: string;
   /** Session only: comma-separated allowlist of tool names for the fresh pi process (pi --tools); default all. */
   tools?: string;
+  /** Session only: failed runs in a row (a failed run is retried after 5, 15 and 30 minutes). */
+  retries?: number;
   schedule: ScheduleSpec;
   scope: ScheduleScope;
   /**
