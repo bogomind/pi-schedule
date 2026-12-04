@@ -1284,6 +1284,7 @@ describe("ScheduleRunner — compaction busy-wait", () => {
     };
     afterEach(() => {
       delete process.env["PI_SCHEDULE_PI_BIN"];
+      delete process.env["PI_SCHEDULE_SESSION_HOOK"];
     });
 
     it("starts pi -p in the job's cwd with its model, even while the host session is busy", async () => {
@@ -1323,6 +1324,11 @@ describe("ScheduleRunner — compaction busy-wait", () => {
     it("does not start a second run while the first is alive, and records a failed exit", async () => {
       const h = makeHarness();
       fakePi(h, 3, 1);
+      const hook = join(h.root, "hook");
+      const hookOut = join(h.root, "hook.out");
+      writeFileSync(hook, `#!/bin/sh\necho "$@" > ${hookOut}\n`);
+      chmodSync(hook, 0o755);
+      process.env["PI_SCHEDULE_SESSION_HOOK"] = hook;
       mkdirSync(h.project, { recursive: true }); // default cwd of a session job
       const job = h.store.create({
         name: "slow",
@@ -1341,6 +1347,8 @@ describe("ScheduleRunner — compaction busy-wait", () => {
       expect(h.store.get(job.id, h.project)!.runCount).toBe(1); // still due, not re-fired
 
       expect((await settled(h, job.id)).status).toBe("error");
+      // the wrapper itself ran the report hook with the job name, status and exit code
+      expect(readFileSync(hookOut, "utf8").trim()).toMatch(/^slow error 3 .*\.log$/);
     });
 
     it("child process arms its tier and never fires jobs itself", async () => {

@@ -33,6 +33,7 @@ export const CHILD_TIER_ENV = "PI_SCHEDULE_CHILD_TIER";
 export interface SessionRun {
   pid: number;
   runId: string;
+  name: string;
   startedAt: number;
   deadline: number;
   log: string;
@@ -75,6 +76,7 @@ export function runningSession(
     } catch {
       // already gone
     }
+    report(dir, [run.name ?? jobId, "error", "timeout", run.log]);
   }
   rmSync(file, { force: true });
   return null;
@@ -88,13 +90,18 @@ export function resolveSessionCwd(cwd: string | undefined, root: string): string
 }
 
 /**
- * Optional report hook: `<sessions dir>/../on-session-exit <job name> <ok|error> <exit code> <log file>`.
+ * Optional report hook: `<sessions dir>/../on-session-exit <job name> <ok|error> <exit code|timeout> <log file>`.
  * A fresh session cannot speak in the chat that scheduled it, so this is where
- * its result goes (e.g. a script that sends the log to Telegram).
- * shortcut: runs from the launching session only, a run that outlives it reports nothing; move to a wrapper if that bites.
+ * its result goes (e.g. a script that sends the log to Telegram). The hook is
+ * run by the detached wrapper itself, so it still reports when the launching
+ * session is gone.
  */
-function runExitHook(dir: string, args: string[]): void {
-  const hook = process.env["PI_SCHEDULE_SESSION_HOOK"] || join(dir, "..", "on-session-exit");
+function hookPath(dir: string): string {
+  return process.env["PI_SCHEDULE_SESSION_HOOK"] || join(dir, "..", "on-session-exit");
+}
+
+function report(dir: string, args: string[]): void {
+  const hook = hookPath(dir);
   if (!existsSync(hook)) return;
   try {
     const h = spawn(hook, args, { detached: true, stdio: "ignore" });
@@ -104,6 +111,11 @@ function runExitHook(dir: string, args: string[]): void {
     // reporting is best-effort
   }
 }
+
+/** sh wrapper: run pi ($0 "$@"), then the report hook, keep pi's exit code. */
+const WRAPPER =
+  '"$0" "$@"; c=$?; if [ -x "$PI_SCHEDULE_HOOK" ]; then if [ "$c" -eq 0 ]; then s=ok; else s=error; fi; ' +
+  '"$PI_SCHEDULE_HOOK" "$PI_SCHEDULE_JOB_NAME" "$s" "$c" "$PI_SCHEDULE_LOG" >/dev/null 2>&1; fi; exit "$c"';
 
 export function startSession(opts: {
   dir: string;
@@ -127,7 +139,7 @@ export function startSession(opts: {
 
   let child;
   try {
-    child = spawn(process.env["PI_SCHEDULE_PI_BIN"] || "pi", args, {
+    child = spawn("/bin/sh", ["-c", WRAPPER, process.env["PI_SCHEDULE_PI_BIN"] || "pi", ...args], {
       cwd: opts.cwd,
       detached: true,
       stdio: ["ignore", fd, fd],
@@ -135,6 +147,9 @@ export function startSession(opts: {
         ...process.env,
         [CHILD_RUN_ENV]: opts.runId,
         [CHILD_TIER_ENV]: opts.tier,
+        PI_SCHEDULE_HOOK: hookPath(opts.dir),
+        PI_SCHEDULE_JOB_NAME: opts.name,
+        PI_SCHEDULE_LOG: log,
       },
     });
   } finally {
@@ -153,6 +168,7 @@ export function startSession(opts: {
   const run: SessionRun = {
     pid: child.pid,
     runId: opts.runId,
+    name: opts.name,
     startedAt: now,
     deadline: now + opts.timeoutMs,
     log,
@@ -162,7 +178,6 @@ export function startSession(opts: {
   child.on("exit", (code) => {
     rmSync(file, { force: true });
     opts.onExit(code, run);
-    runExitHook(opts.dir, [opts.name, code === 0 ? "ok" : "error", String(code), log]);
   });
   child.unref();
   return run;
