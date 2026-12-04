@@ -2,6 +2,13 @@
 
 All notable changes to `pi-schedule`. Versions are tag-driven: pushing `vX.Y.Z` triggers CI to publish with OIDC + provenance (see `docs/PUBLISHING.md`). Date format: YYYY-MM-DD.
 
+## 0.6.1-bogo.1 (fork: bogomind/pi-schedule)
+
+- New job kind `session`: each fire starts a fresh `pi -p` process with its own session, `cwd` and `model`
+  (`src/session.ts`). It fires while the launching session is busy, runs one at a time per job, is killed past
+  `timeoutMs` (default 2 h, max 24 h) and records `session exit=N log=<file>` in the ledger.
+- A fresh-session child enforces its tier and never ticks or fires other jobs.
+
 ## 0.6.1 - 2026-11-08
 
 ### Changed

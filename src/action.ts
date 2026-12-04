@@ -18,8 +18,11 @@ export const DEFAULT_JOB_ACTION: JobAction = "prompt";
 export const DEFAULT_SHELL_TIMEOUT_MS = 60_000;
 export const MAX_SHELL_TIMEOUT_MS = 10 * 60_000;
 export const MAX_SHELL_OUTPUT_CHARS = 8_000;
+/** kind=session: a fresh pi process may run a whole production phase. */
+export const DEFAULT_SESSION_TIMEOUT_MS = 2 * 60 * 60_000;
+export const MAX_SESSION_TIMEOUT_MS = 24 * 60 * 60_000;
 
-const ACTIONS = new Set<JobAction>(["prompt", "shell", "notify", "message"]);
+const ACTIONS = new Set<JobAction>(["prompt", "shell", "notify", "message", "session"]);
 const WAKE_ONS = new Set<WakeOn>(["always", "failure", "success", "never"]);
 
 export class ActionError extends Error {
@@ -44,7 +47,7 @@ export function normalizeJobAction(raw: unknown): JobAction {
   }
   if (!isJobAction(raw)) {
     throw new ActionError(
-      `Invalid kind "${String(raw)}". Use prompt | shell | notify | message.`,
+      `Invalid kind "${String(raw)}". Use prompt | shell | notify | message | session.`,
     );
   }
   return raw;
@@ -127,15 +130,19 @@ export function selectShellFollowUp(
   return undefined;
 }
 
-export function clampTimeoutMs(raw: unknown): number {
+export function clampTimeoutMs(
+  raw: unknown,
+  fallback: number = DEFAULT_SHELL_TIMEOUT_MS,
+  max: number = MAX_SHELL_TIMEOUT_MS,
+): number {
   if (raw === undefined || raw === null || raw === "") {
-    return DEFAULT_SHELL_TIMEOUT_MS;
+    return fallback;
   }
   const n = typeof raw === "number" ? raw : Number(raw);
   if (!Number.isFinite(n) || n <= 0) {
     throw new ActionError("timeoutMs must be a positive number");
   }
-  return Math.min(Math.round(n), MAX_SHELL_TIMEOUT_MS);
+  return Math.min(Math.round(n), max);
 }
 
 export function truncateOutput(
@@ -151,6 +158,8 @@ export function truncateOutput(
 
 export interface CreateActionFields {
   kind?: string;
+  cwd?: string;
+  model?: string;
   prompt?: string;
   command?: string;
   wakeOn?: string;
@@ -167,6 +176,8 @@ export interface NormalizedCreateAction {
   successPrompt?: string;
   failurePrompt?: string;
   timeoutMs?: number;
+  cwd?: string;
+  model?: string;
   /** Shell jobs always run as mutate. */
   forceTierMutate: boolean;
 }
@@ -251,9 +262,30 @@ export function normalizeCreateAction(
       `"successPrompt"/"failurePrompt" are only valid for kind=shell.`,
     );
   }
+  if (action === "session") {
+    // A fresh pi process per fire: own session, own cwd, own model. The tier
+    // is enforced inside that process (see runner child mode).
+    return {
+      action,
+      prompt,
+      timeoutMs: clampTimeoutMs(
+        fields.timeoutMs,
+        DEFAULT_SESSION_TIMEOUT_MS,
+        MAX_SESSION_TIMEOUT_MS,
+      ),
+      cwd: fields.cwd?.trim() || undefined,
+      model: fields.model?.trim() || undefined,
+      forceTierMutate: false,
+    };
+  }
+  if (fields.cwd?.trim() || fields.model?.trim()) {
+    throw new ActionError(
+      `"cwd"/"model" are only valid for kind=session (got kind=${action}).`,
+    );
+  }
   if (fields.timeoutMs !== undefined) {
     throw new ActionError(
-      `"timeoutMs" is only valid for kind=shell (got kind=${action}).`,
+      `"timeoutMs" is only valid for kind=shell or kind=session (got kind=${action}).`,
     );
   }
 

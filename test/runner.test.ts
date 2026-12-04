@@ -7,7 +7,14 @@
  * missed-window skip, error advance, lock contention, and startup-skip.
  */
 
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1250,5 +1257,107 @@ describe("ScheduleRunner — compaction busy-wait", () => {
     expect(h.sent).toHaveLength(1);
     const after = h.store.get(job.id, h.project)!;
     expect(after.lastStatus).toBe("ok");
+  });
+
+  // kind=session: a fresh pi process per fire. A fake `pi` records what it got.
+  describe("session kind", () => {
+    const fakePi = (h: ReturnType<typeof makeHarness>, exit = 0, sleep = 0) => {
+      const bin = join(h.root, "fake-pi");
+      const out = join(h.root, "fake-pi.out");
+      writeFileSync(
+        bin,
+        `#!/bin/sh\n{ pwd; echo "run=$PI_SCHEDULE_CHILD_RUN tier=$PI_SCHEDULE_CHILD_TIER"; for a in "$@"; do echo "arg:$a"; done; } > ${out}\nsleep ${sleep}\nexit ${exit}\n`,
+      );
+      chmodSync(bin, 0o755);
+      process.env["PI_SCHEDULE_PI_BIN"] = bin;
+      return out;
+    };
+    const settled = async (h: ReturnType<typeof makeHarness>, jobId: string) => {
+      for (let i = 0; i < 200; i++) {
+        const done = h.ledger
+          .history({ jobId })
+          .find((r) => r.detail?.startsWith("session exit="));
+        if (done) return done;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      throw new Error("session never settled");
+    };
+    afterEach(() => {
+      delete process.env["PI_SCHEDULE_PI_BIN"];
+    });
+
+    it("starts pi -p in the job's cwd with its model, even while the host session is busy", async () => {
+      const h = makeHarness({ idle: false });
+      const out = fakePi(h);
+      const work = join(h.root, "work");
+      mkdirSync(work, { recursive: true });
+      const job = h.store.create({
+        name: "tick",
+        prompt: "resume one piece",
+        action: "session",
+        cwd: work,
+        model: "pma/bogo-low",
+        tier: "mutate",
+        schedule: parseSchedule("every 1h"),
+        scope: "global",
+      });
+      const prompt = h.createGlobal("plain prompt");
+      h.forceDue(job.id);
+      h.forceDue(prompt.id);
+
+      await h.runner.fireDue(h.ctx, { source: "tick" });
+
+      const done = await settled(h, job.id);
+      expect(done.status).toBe("ok");
+      const got = readFileSync(out, "utf8");
+      expect(got.split("\n")[0]).toBe(work);
+      expect(got).toContain("tier=mutate");
+      expect(got).toContain("arg:-p");
+      expect(got).toContain("arg:pma/bogo-low");
+      expect(got).toContain("resume one piece");
+      // nothing was injected into the busy host session; the prompt job stays due
+      expect(h.sent).toHaveLength(0);
+      expect(h.store.get(prompt.id, h.project)!.lastRunAt).toBeNull();
+    });
+
+    it("does not start a second run while the first is alive, and records a failed exit", async () => {
+      const h = makeHarness();
+      fakePi(h, 3, 1);
+      mkdirSync(h.project, { recursive: true }); // default cwd of a session job
+      const job = h.store.create({
+        name: "slow",
+        prompt: "work",
+        action: "session",
+        schedule: parseSchedule("every 1h"),
+        scope: "global",
+      });
+      h.forceDue(job.id);
+      await h.runner.fireDue(h.ctx, { source: "tick" });
+      expect(h.store.get(job.id, h.project)!.runCount).toBe(1);
+
+      h.forceDue(job.id, "2025-01-01T00:00:01.000Z");
+      h.setClock(new Date("2025-01-01T00:00:02.000Z"));
+      await h.runner.fireDue(h.ctx, { source: "tick" });
+      expect(h.store.get(job.id, h.project)!.runCount).toBe(1); // still due, not re-fired
+
+      expect((await settled(h, job.id)).status).toBe("error");
+    });
+
+    it("child process arms its tier and never fires jobs itself", async () => {
+      process.env["PI_SCHEDULE_CHILD_RUN"] = "run-child-1";
+      process.env["PI_SCHEDULE_CHILD_TIER"] = "read_only";
+      try {
+        const h = makeHarness();
+        const job = h.createGlobal("due in child");
+        h.forceDue(job.id);
+        h.runner.attach();
+        await h.emit("session_start", { reason: "startup" });
+        expect(h.sent).toHaveLength(0);
+        expect(h.privilege.pendingCount()).toBe(1);
+      } finally {
+        delete process.env["PI_SCHEDULE_CHILD_RUN"];
+        delete process.env["PI_SCHEDULE_CHILD_TIER"];
+      }
+    });
   });
 });

@@ -57,7 +57,8 @@ session stays open and the agent is idle. There is **no background OS daemon**.
 schedule
   action: create | list | cancel | enable | disable | run_now | history
   name          (create) short label
-  kind          (create) prompt | shell | notify | message   (default prompt)
+  kind          (create) prompt | shell | notify | message | session   (default prompt)
+  cwd / model   (create, kind=session) folder and model of the fresh pi process
   prompt        (create) task/reminder text; optional shell follow-up
   command       (create, kind=shell) shell command via bash -lc
   wakeOn        (create, kind=shell) always | failure | success | never
@@ -88,6 +89,16 @@ schedule
 | Run a command; wake agent only sometimes | **shell** | No model tokens on quiet success; use `wakeOn=failure` for CI |
 | Nudge the human only | **notify** | UI/console; no agent turn |
 | Drop a note into the session | **message** | Display-only custom message; no agent turn |
+| Agent does the work in a **fresh session** | **session** | New `pi -p` process: own session, `cwd`, `model`. Does not touch or wait for the open session |
+
+**Session rules (bogo fork):**
+- Use it for every production workflow: one sub-project = one fresh session, never a reused one. The fresh process
+  reads the `AGENTS.md` and loads the extensions of its `cwd`, so the prompt only names the task.
+- `cwd` (absolute, `~/…` or project-relative; default project root) and `model` (`provider/id[:thinking]`) are optional.
+- Fires even while the launching session is busy. One run per job at a time: while a run is alive the job stays due.
+- `timeoutMs` default 2 h, max 24 h; an overdue run is killed by the next tick of any open session.
+- `tier` is enforced inside the fresh process. The result is in `history` (`session exit=N log=<file>`), not in this chat.
+- Something must still tick: at least one pi session of the project has to stay open (a headless one is enough).
 
 **Shell rules:**
 - Requires `command`. Always stored as `tier=mutate`.

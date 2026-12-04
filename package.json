@@ -1,7 +1,7 @@
 {
   "name": "pi-schedule",
-  "version": "0.6.1",
-  "description": "Scheduled actions for pi agents — prompts, shell checks, notifications, one-shots, and bounded polls",
+  "version": "0.6.1-bogo.1",
+  "description": "Scheduled actions for pi agents \u2014 prompts, shell checks, notifications, one-shots, and bounded polls",
   "keywords": [
     "pi-package",
     "pi-extension",

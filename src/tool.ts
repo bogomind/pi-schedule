@@ -2,7 +2,7 @@
  * Agent-facing `schedule` tool.
  *
  * Actions: create | list | cancel | enable | disable | run_now | history
- * Job kinds (create.kind): prompt | shell | notify | message
+ * Job kinds (create.kind): prompt | shell | notify | message | session
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -72,9 +72,20 @@ const ScheduleParams = Type.Object({
   /**
    * What fires when due (create). Default prompt.
    * prompt = agent task | shell = run command | notify = UI reminder | message = session note
+   * session = agent task in a FRESH pi process (own session, cwd and model)
    */
   kind: Type.Optional(
-    StringEnum(["prompt", "shell", "notify", "message"] as const),
+    StringEnum(["prompt", "shell", "notify", "message", "session"] as const),
+  ),
+  cwd: Type.Optional(
+    Type.String({
+      description: "kind=session: working directory of the fresh pi process (default: project root).",
+    }),
+  ),
+  model: Type.Optional(
+    Type.String({
+      description: 'kind=session: model "provider/id[:thinking]" for the fresh pi process (default: pi default).',
+    }),
   ),
   /** One-shot: fire once after a relative delay (e.g. "10m", "30s"), then terminate. */
   once: Type.Optional(
@@ -87,7 +98,7 @@ const ScheduleParams = Type.Object({
   prompt: Type.Optional(
     Type.String({
       description:
-        "Task/reminder text (required for prompt/notify/message; optional shell follow-up).",
+        "Task/reminder text (required for prompt/notify/message/session; optional shell follow-up).",
     }),
   ),
   command: Type.Optional(
@@ -110,7 +121,8 @@ const ScheduleParams = Type.Object({
   ),
   timeoutMs: Type.Optional(
     Type.Number({
-      description: "Shell only: exec timeout ms (default 60000, max 600000).",
+      description:
+        "Shell: exec timeout ms (default 60000, max 600000). Session: kill the fresh pi process after this long (default 2h, max 24h).",
     }),
   ),
   every: Type.Optional(
@@ -160,12 +172,16 @@ function summarize(job: ScheduledJob, now: Date = new Date()): string {
       ? `  runs: ${job.runCount}/${job.maxRuns}`
       : "";
   // Surface the last shell outcome so a failing CI poll doesn't look "ok".
+  const sessionInfo =
+    kind === "session"
+      ? `\n  session: cwd=${job.cwd ?? "(project root)"}  model=${job.model ?? "(pi default)"}`
+      : "";
   const shellInfo = job.lastShell
     ? `  lastExit=${job.lastShell.code}${job.lastShell.killed ? " killed" : ""}${job.lastShell.ok ? "" : " (failed)"}`
     : "";
   return [
     `- ${job.id}  ${job.name}  [${state}/${job.scope}/${kind}/${job.tier}]`,
-    `  schedule: ${formatSchedule(job.schedule)}  missedWindow: ${job.missedWindow}${wake}`,
+    `  schedule: ${formatSchedule(job.schedule)}  missedWindow: ${job.missedWindow}${wake}${sessionInfo}`,
     `  next: ${next}  last: ${last}  runs: ${job.runCount}${maxRuns}` +
       (job.lastStatus ? `  lastStatus: ${job.lastStatus}` : "") +
       shellInfo,
@@ -200,7 +216,7 @@ export function registerScheduleTool(
     description:
       "Manage scheduled agent tasks and actions (reviews, polls, shell checks, reminders). " +
       "Actions: create, list, cancel, enable, disable, run_now, history, trust. " +
-      "Create kind: prompt (default) | shell | notify | message. " +
+      "Create kind: prompt (default) | shell | notify | message | session (fresh pi process with its own session, cwd and model; fires even while this session is busy). " +
       'Schedules: every "30m"/"2h"/"1d" (or "2h at 09:00" to anchor ticks to a wall-clock time instead of counting from creation) or dailyAt "09:00". ' +
       "Defaults: tier=read_only (shell→mutate), missedWindow=catch_up_one. " +
       "Due jobs fire on session start (unless pi was launched with an initial prompt) " +
@@ -254,6 +270,8 @@ function handleCreate(
   params: {
     name?: string;
     kind?: string;
+    cwd?: string;
+    model?: string;
     prompt?: string;
     command?: string;
     wakeOn?: string;
@@ -294,6 +312,8 @@ function handleCreate(
 
   const normalized = normalizeCreateAction({
     kind: params.kind,
+    cwd: params.cwd,
+    model: params.model,
     prompt: params.prompt,
     command: params.command,
     wakeOn: params.wakeOn,
@@ -323,6 +343,8 @@ function handleCreate(
     successPrompt: normalized.successPrompt,
     failurePrompt: normalized.failurePrompt,
     timeoutMs: normalized.timeoutMs,
+    cwd: normalized.cwd,
+    model: normalized.model,
     maxRuns,
     schedule,
     scope,
@@ -341,7 +363,9 @@ function handleCreate(
   const shellBits =
     job.action === "shell"
       ? `  command=${JSON.stringify(job.command)}  wakeOn=${job.wakeOn}`
-      : "";
+      : job.action === "session"
+        ? `  cwd=${job.cwd ?? "(project root)"}  model=${job.model ?? "(pi default)"}`
+        : "";
 
   notifyHighPrivilegeCreate(pi, ctx, job);
 

@@ -1,0 +1,149 @@
+/**
+ * kind=session — run a scheduled task in a FRESH pi process.
+ *
+ * Why: a prompt job is injected into whichever session happens to be open, so
+ * it shares that session's context and model and waits for it to be idle. A
+ * session job starts `pi -p` instead: new session, its own cwd (so the
+ * project's AGENTS.md / extensions of that folder apply) and its own model.
+ * The process is detached, so it survives the session that launched it.
+ *
+ * One run per job at a time: a small state file records the live process. A
+ * run past its deadline is killed by the next tick of any open session.
+ */
+
+import { spawn } from "node:child_process";
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import type { PrivilegeTier } from "./types.js";
+
+/** Set in the child: the runId of the fire this process exists for. */
+export const CHILD_RUN_ENV = "PI_SCHEDULE_CHILD_RUN";
+/** Set in the child: the tier to enforce for that fire. */
+export const CHILD_TIER_ENV = "PI_SCHEDULE_CHILD_TIER";
+
+export interface SessionRun {
+  pid: number;
+  runId: string;
+  startedAt: number;
+  deadline: number;
+  log: string;
+}
+
+function stateFile(dir: string, jobId: string): string {
+  return join(dir, `${jobId}.json`);
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** The job's still-running session, or null. An overdue one is killed first. */
+export function runningSession(
+  dir: string,
+  jobId: string,
+  now: number = Date.now(),
+): SessionRun | null {
+  const file = stateFile(dir, jobId);
+  let run: SessionRun;
+  try {
+    run = JSON.parse(readFileSync(file, "utf8")) as SessionRun;
+  } catch {
+    return null;
+  }
+  if (!Number.isInteger(run.pid) || run.pid <= 1) {
+    rmSync(file, { force: true });
+    return null;
+  }
+  if (alive(run.pid)) {
+    if (now < run.deadline) return run;
+    try {
+      process.kill(-run.pid, "SIGTERM"); // detached child leads its own process group
+    } catch {
+      // already gone
+    }
+  }
+  rmSync(file, { force: true });
+  return null;
+}
+
+/** "~/x" and project-relative paths → absolute. */
+export function resolveSessionCwd(cwd: string | undefined, root: string): string {
+  if (!cwd) return root;
+  if (cwd === "~" || cwd.startsWith("~/")) return join(homedir(), cwd.slice(1));
+  return resolve(root, cwd);
+}
+
+export function startSession(opts: {
+  dir: string;
+  jobId: string;
+  runId: string;
+  name: string;
+  body: string;
+  cwd: string;
+  model?: string;
+  tier: PrivilegeTier;
+  timeoutMs: number;
+  onExit: (code: number | null, run: SessionRun) => void;
+}): SessionRun {
+  mkdirSync(opts.dir, { recursive: true });
+  // shortcut: logs are never pruned, add rotation when the folder gets large.
+  const log = join(opts.dir, `${opts.jobId}.${opts.runId}.log`);
+  const fd = openSync(log, "a");
+  const args = ["-p", "--name", `${opts.name} ${opts.runId}`];
+  if (opts.model) args.push("--model", opts.model);
+  args.push(opts.body);
+
+  let child;
+  try {
+    child = spawn(process.env["PI_SCHEDULE_PI_BIN"] || "pi", args, {
+      cwd: opts.cwd,
+      detached: true,
+      stdio: ["ignore", fd, fd],
+      env: {
+        ...process.env,
+        [CHILD_RUN_ENV]: opts.runId,
+        [CHILD_TIER_ENV]: opts.tier,
+      },
+    });
+  } finally {
+    closeSync(fd);
+  }
+  child.on("error", () => {
+    // spawn failures also surface as pid === undefined below
+  });
+  if (child.pid === undefined) {
+    throw new Error(
+      `could not start pi for session job (cwd ${opts.cwd}); set PI_SCHEDULE_PI_BIN if pi is not on PATH`,
+    );
+  }
+
+  const now = Date.now();
+  const run: SessionRun = {
+    pid: child.pid,
+    runId: opts.runId,
+    startedAt: now,
+    deadline: now + opts.timeoutMs,
+    log,
+  };
+  const file = stateFile(opts.dir, opts.jobId);
+  writeFileSync(file, JSON.stringify(run));
+  child.on("exit", (code) => {
+    rmSync(file, { force: true });
+    opts.onExit(code, run);
+  });
+  child.unref();
+  return run;
+}

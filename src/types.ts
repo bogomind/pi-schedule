@@ -79,7 +79,7 @@ export type PrivilegeTier = "read_only" | "suggest" | "mutate";
  * - notify: UI/console reminder only (no agent turn)
  * - message: session custom message (display only, no agent turn)
  */
-export type JobAction = "prompt" | "shell" | "notify" | "message";
+export type JobAction = "prompt" | "shell" | "notify" | "message" | "session";
 
 /**
  * When a shell job should wake the agent with a follow-up prompt.
@@ -135,8 +135,12 @@ export interface ScheduledJob {
   successPrompt?: string;
   /** Shell only: follow-up when non-zero exit or killed. */
   failurePrompt?: string;
-  /** Shell only: exec timeout in ms. */
+  /** Shell: exec timeout in ms. Session: kill the fresh pi process after this long. */
   timeoutMs?: number;
+  /** Session only: working directory of the fresh pi process (default: project root / session cwd). */
+  cwd?: string;
+  /** Session only: model of the fresh pi process, "provider/id[:thinking]" (default: pi's own default). */
+  model?: string;
   schedule: ScheduleSpec;
   scope: ScheduleScope;
   /**
@@ -184,6 +188,8 @@ export interface CreateJobInput {
   successPrompt?: string;
   failurePrompt?: string;
   timeoutMs?: number;
+  cwd?: string;
+  model?: string;
   schedule: ScheduleSpec;
   scope: ScheduleScope;
   projectPath?: string;

@@ -16,8 +16,10 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import {
   DEFAULT_JOB_ACTION,
+  DEFAULT_SESSION_TIMEOUT_MS,
   DEFAULT_SHELL_TIMEOUT_MS,
   selectShellFollowUp,
   shouldWakeForShell,
@@ -41,6 +43,13 @@ import {
   notifyLabel,
 } from "./prompt.js";
 import { redactSecrets } from "./redact.js";
+import {
+  CHILD_RUN_ENV,
+  CHILD_TIER_ENV,
+  resolveSessionCwd,
+  runningSession,
+  startSession,
+} from "./session.js";
 import { StoreError, type ScheduleStore } from "./store.js";
 import { TrustStore } from "./trust.js";
 import type {
@@ -148,6 +157,8 @@ export class ScheduleRunner {
   private readonly locks: JobLockManager;
   private readonly privilege: PrivilegeGuard;
   private readonly trust: TrustStore;
+  /** State + logs of kind=session runs. */
+  private readonly sessionDir: string;
 
   constructor(private readonly opts: RunnerOptions) {
     this.hasInitialPrompt = opts.hasInitialPrompt;
@@ -162,6 +173,7 @@ export class ScheduleRunner {
     this.locks = opts.locks ?? new JobLockManager(paths.lockDir);
     this.privilege = opts.privilege ?? new PrivilegeGuard();
     this.trust = opts.trust ?? new TrustStore(paths.trustFile);
+    this.sessionDir = join(dirname(paths.runsFile), "sessions");
   }
 
   /** Bind session lifecycle + privilege hooks. Call once from extension factory. */
@@ -171,6 +183,19 @@ export class ScheduleRunner {
     // Completion accounting: when a fired agent turn's run settles, append a
     // ledger row so history closes the loop delivered → ok.
     this.privilege.onFireSettled = (fire) => this.recordFireCompletion(fire);
+
+    // Fresh-session child (kind=session): this whole process IS one scheduled
+    // fire. Enforce its tier on that prompt, and never tick or fire other jobs
+    // from here — the launching session keeps doing that.
+    const childRun = process.env[CHILD_RUN_ENV];
+    if (childRun) {
+      const tier = process.env[CHILD_TIER_ENV];
+      this.privilege.register(
+        childRun,
+        tier === "mutate" || tier === "suggest" ? tier : "read_only",
+      );
+      return;
+    }
 
     pi.on("session_start", async (event, ctx) => {
       this.cwd = ctx.cwd;
@@ -287,10 +312,12 @@ export class ScheduleRunner {
           .map((id) => this.opts.store.get(id, lookupCwd))
           .filter((j): j is ScheduledJob => Boolean(j));
       } else {
-        if (meta.source === "tick" && !ctx.isIdle()) {
-          return [];
-        }
         candidates = this.opts.store.dueJobs(ctx.cwd ?? this.cwd, now);
+        if (meta.source === "tick" && !ctx.isIdle()) {
+          // A busy session cannot take a prompt, but a session job runs in
+          // its own process and does not need this session's turn.
+          candidates = candidates.filter((j) => j.action === "session");
+        }
       }
 
       if (candidates.length === 0) return [];
@@ -482,6 +509,7 @@ export class ScheduleRunner {
       source: FireSource;
       forced: boolean;
       deliverAs?: "followUp" | "steer";
+      idempotencyKey?: string;
     },
   ): Promise<{ detail?: string; wokeAgent: boolean; lastShell?: ShellRunResult }> {
     const action: JobAction = job.action ?? DEFAULT_JOB_ACTION;
@@ -525,6 +553,50 @@ export class ScheduleRunner {
 
     if (action === "shell") {
       return this.deliverShell(ctx, job, opts);
+    }
+
+    if (action === "session") {
+      const run = startSession({
+        dir: this.sessionDir,
+        jobId: job.id,
+        runId: opts.runId,
+        name: job.name,
+        body: buildFirePrompt({
+          job,
+          runId: opts.runId,
+          source: opts.source,
+          forced: opts.forced,
+        }),
+        cwd: resolveSessionCwd(job.cwd, job.projectPath ?? ctx.cwd ?? this.cwd),
+        model: job.model,
+        tier: job.tier ?? DEFAULT_TIER,
+        timeoutMs: job.timeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS,
+        onExit: (code, r) => {
+          const failed = code !== 0;
+          if (failed) {
+            console.error(
+              `[pi-schedule] session job "${job.name}" exited ${code}; log: ${r.log}`,
+            );
+          }
+          this.recordBestEffort({
+            runId: opts.runId,
+            jobId: job.id,
+            jobName: job.name,
+            scope: job.scope,
+            projectPath: job.projectPath,
+            idempotencyKey: opts.idempotencyKey ?? opts.runId,
+            source: opts.source,
+            status: failed ? "error" : "ok",
+            startedAt: new Date(r.startedAt).toISOString(),
+            endedAt: this.now().toISOString(),
+            detail: `session exit=${code} log=${r.log}`,
+            tier: job.tier ?? DEFAULT_TIER,
+            missedWindow: job.missedWindow ?? DEFAULT_MISSED_WINDOW,
+            action,
+          });
+        },
+      });
+      return { detail: `session pid=${run.pid} log=${run.log}`, wokeAgent: false };
     }
 
     // prompt (default)
@@ -647,6 +719,12 @@ export class ScheduleRunner {
     const missedWindow = job.missedWindow ?? DEFAULT_MISSED_WINDOW;
     const action: JobAction = job.action ?? DEFAULT_JOB_ACTION;
 
+    // One fresh session per job at a time: while the previous run is alive
+    // the job stays due and nothing is recorded (no ledger spam per tick).
+    if (action === "session" && runningSession(this.sessionDir, job.id)) {
+      return null;
+    }
+
     // Pre-lock idempotency (cheap).
     if (!opts.forced && this.alreadyDelivered(job, key)) {
       const advanced = this.opts.store.markAttempt(job, at, "skipped", {
@@ -744,6 +822,7 @@ export class ScheduleRunner {
         source: opts.source,
         forced: opts.forced,
         deliverAs: opts.deliverAs,
+        idempotencyKey: opts.forced ? key : freshKey,
       });
 
       // Structural tier enforcement: register the fire; the fence arms only
