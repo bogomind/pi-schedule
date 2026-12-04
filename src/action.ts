@@ -160,6 +160,7 @@ export interface CreateActionFields {
   kind?: string;
   cwd?: string;
   model?: string;
+  tools?: string;
   prompt?: string;
   command?: string;
   wakeOn?: string;
@@ -178,6 +179,7 @@ export interface NormalizedCreateAction {
   timeoutMs?: number;
   cwd?: string;
   model?: string;
+  tools?: string;
   /** Shell jobs always run as mutate. */
   forceTierMutate: boolean;
 }
@@ -275,12 +277,13 @@ export function normalizeCreateAction(
       ),
       cwd: fields.cwd?.trim() || undefined,
       model: fields.model?.trim() || undefined,
+      tools: fields.tools?.replace(/\s+/g, "") || undefined,
       forceTierMutate: false,
     };
   }
-  if (fields.cwd?.trim() || fields.model?.trim()) {
+  if (fields.cwd?.trim() || fields.model?.trim() || fields.tools?.trim()) {
     throw new ActionError(
-      `"cwd"/"model" are only valid for kind=session (got kind=${action}).`,
+      `"cwd"/"model"/"tools" are only valid for kind=session (got kind=${action}).`,
     );
   }
   if (fields.timeoutMs !== undefined) {

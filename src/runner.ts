@@ -570,6 +570,7 @@ export class ScheduleRunner {
         }),
         cwd: resolveSessionCwd(job.cwd, job.projectPath ?? ctx.cwd ?? this.cwd),
         model: job.model,
+        tools: job.tools,
         tier: job.tier ?? DEFAULT_TIER,
         timeoutMs: job.timeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS,
         onExit: (code, r) => {

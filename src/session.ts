@@ -125,6 +125,7 @@ export function startSession(opts: {
   body: string;
   cwd: string;
   model?: string;
+  tools?: string;
   tier: PrivilegeTier;
   timeoutMs: number;
   onExit: (code: number | null, run: SessionRun) => void;
@@ -135,6 +136,7 @@ export function startSession(opts: {
   const fd = openSync(log, "a");
   const args = ["-p", "--name", `${opts.name} ${opts.runId}`];
   if (opts.model) args.push("--model", opts.model);
+  if (opts.tools) args.push("--tools", opts.tools);
   args.push(opts.body);
 
   let child;

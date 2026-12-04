@@ -95,6 +95,8 @@ schedule
 - Use it for every production workflow: one sub-project = one fresh session, never a reused one. The fresh process
   reads the `AGENTS.md` and loads the extensions of its `cwd`, so the prompt only names the task.
 - `cwd` (absolute, `~/…` or project-relative; default project root) and `model` (`provider/id[:thinking]`) are optional.
+- `tools`: comma-separated allowlist for the fresh process. Give a job only the tools its task names (a controller job
+  that has every tool starts doing the specialists' work itself).
 - Fires even while the launching session is busy. One run per job at a time: while a run is alive the job stays due.
 - `timeoutMs` default 2 h, max 24 h; an overdue run is killed by the next tick of any open session.
 - `tier` is enforced inside the fresh process. The result is in `history` (`session exit=N log=<file>`), not in this chat.

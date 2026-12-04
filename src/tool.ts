@@ -82,6 +82,11 @@ const ScheduleParams = Type.Object({
       description: "kind=session: working directory of the fresh pi process (default: project root).",
     }),
   ),
+  tools: Type.Optional(
+    Type.String({
+      description: "kind=session: comma-separated allowlist of tools for the fresh pi process (default: all its tools). Give a job only the tools its task needs.",
+    }),
+  ),
   model: Type.Optional(
     Type.String({
       description: 'kind=session: model "provider/id[:thinking]" for the fresh pi process (default: pi default).',
@@ -174,7 +179,7 @@ function summarize(job: ScheduledJob, now: Date = new Date()): string {
   // Surface the last shell outcome so a failing CI poll doesn't look "ok".
   const sessionInfo =
     kind === "session"
-      ? `\n  session: cwd=${job.cwd ?? "(project root)"}  model=${job.model ?? "(pi default)"}`
+      ? `\n  session: cwd=${job.cwd ?? "(project root)"}  model=${job.model ?? "(pi default)"}  tools=${job.tools ?? "(all)"}`
       : "";
   const shellInfo = job.lastShell
     ? `  lastExit=${job.lastShell.code}${job.lastShell.killed ? " killed" : ""}${job.lastShell.ok ? "" : " (failed)"}`
@@ -272,6 +277,7 @@ function handleCreate(
     kind?: string;
     cwd?: string;
     model?: string;
+    tools?: string;
     prompt?: string;
     command?: string;
     wakeOn?: string;
@@ -314,6 +320,7 @@ function handleCreate(
     kind: params.kind,
     cwd: params.cwd,
     model: params.model,
+    tools: params.tools,
     prompt: params.prompt,
     command: params.command,
     wakeOn: params.wakeOn,
@@ -345,6 +352,7 @@ function handleCreate(
     timeoutMs: normalized.timeoutMs,
     cwd: normalized.cwd,
     model: normalized.model,
+    tools: normalized.tools,
     maxRuns,
     schedule,
     scope,

@@ -1298,6 +1298,7 @@ describe("ScheduleRunner — compaction busy-wait", () => {
         action: "session",
         cwd: work,
         model: "pma/bogo-low",
+        tools: "video_run",
         tier: "mutate",
         schedule: parseSchedule("every 1h"),
         scope: "global",
@@ -1315,6 +1316,7 @@ describe("ScheduleRunner — compaction busy-wait", () => {
       expect(got).toContain("tier=mutate");
       expect(got).toContain("arg:-p");
       expect(got).toContain("arg:pma/bogo-low");
+      expect(got).toContain("arg:--tools\narg:video_run");
       expect(got).toContain("resume one piece");
       // nothing was injected into the busy host session; the prompt job stays due
       expect(h.sent).toHaveLength(0);

@@ -141,6 +141,8 @@ export interface ScheduledJob {
   cwd?: string;
   /** Session only: model of the fresh pi process, "provider/id[:thinking]" (default: pi's own default). */
   model?: string;
+  /** Session only: comma-separated allowlist of tool names for the fresh pi process (pi --tools); default all. */
+  tools?: string;
   schedule: ScheduleSpec;
   scope: ScheduleScope;
   /**
@@ -190,6 +192,8 @@ export interface CreateJobInput {
   timeoutMs?: number;
   cwd?: string;
   model?: string;
+  /** Session only: comma-separated allowlist of tool names for the fresh pi process (pi --tools); default all. */
+  tools?: string;
   schedule: ScheduleSpec;
   scope: ScheduleScope;
   projectPath?: string;
