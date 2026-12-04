@@ -14,6 +14,7 @@
 import { spawn } from "node:child_process";
 import {
   closeSync,
+  existsSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -86,6 +87,24 @@ export function resolveSessionCwd(cwd: string | undefined, root: string): string
   return resolve(root, cwd);
 }
 
+/**
+ * Optional report hook: `<sessions dir>/../on-session-exit <job name> <ok|error> <exit code> <log file>`.
+ * A fresh session cannot speak in the chat that scheduled it, so this is where
+ * its result goes (e.g. a script that sends the log to Telegram).
+ * shortcut: runs from the launching session only, a run that outlives it reports nothing; move to a wrapper if that bites.
+ */
+function runExitHook(dir: string, args: string[]): void {
+  const hook = process.env["PI_SCHEDULE_SESSION_HOOK"] || join(dir, "..", "on-session-exit");
+  if (!existsSync(hook)) return;
+  try {
+    const h = spawn(hook, args, { detached: true, stdio: "ignore" });
+    h.on("error", () => {});
+    h.unref();
+  } catch {
+    // reporting is best-effort
+  }
+}
+
 export function startSession(opts: {
   dir: string;
   jobId: string;
@@ -143,6 +162,7 @@ export function startSession(opts: {
   child.on("exit", (code) => {
     rmSync(file, { force: true });
     opts.onExit(code, run);
+    runExitHook(opts.dir, [opts.name, code === 0 ? "ok" : "error", String(code), log]);
   });
   child.unref();
   return run;

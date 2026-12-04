@@ -418,7 +418,7 @@ function notifyHighPrivilegeCreate(
     ? ` command=${clean(JSON.stringify(job.command))}`
     : "";
   const msg =
-    `[pi-schedule] created ${isShell ? "shell (runs as mutate)" : "prompt (tier=mutate)"} job "${clean(job.name)}" ` +
+    `[pi-schedule] created ${isShell ? "shell (runs as mutate)" : `${job.action ?? "prompt"} (tier=mutate)`} job "${clean(job.name)}" ` +
     `— it will fire unattended in ${where}.${cmd} ` +
     `If you did not expect this, cancel it: schedule action=cancel id=${job.id}`;
 

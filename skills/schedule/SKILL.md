@@ -98,6 +98,8 @@ schedule
 - Fires even while the launching session is busy. One run per job at a time: while a run is alive the job stays due.
 - `timeoutMs` default 2 h, max 24 h; an overdue run is killed by the next tick of any open session.
 - `tier` is enforced inside the fresh process. The result is in `history` (`session exit=N log=<file>`), not in this chat.
+- If `~/.pi-schedule/on-session-exit` is executable it is run after each session job with
+  `<job name> <ok|error> <exit code> <log file>` (bogo: sends the result to Telegram; a reply of exactly `SILENT` is not sent).
 - Something must still tick: at least one pi session of the project has to stay open (a headless one is enough).
 
 **Shell rules:**
