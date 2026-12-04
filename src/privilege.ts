@@ -178,8 +178,26 @@ export class PrivilegeGuard {
     this.now = now;
   }
 
+  /**
+   * A blocked call normally ends the injected turn. A kind=session child has
+   * nobody else to hand the turn to, so there the model only gets the refusal
+   * and can finish with an allowed tool (set false by the runner in child mode).
+   */
+  terminateOnBlock = true;
+
   attach(pi: ExtensionAPI): void {
     pi.on("tool_call", async (event) => {
+      const verdict = await this.check(event as { toolName: string; input?: unknown });
+      if (verdict && !this.terminateOnBlock) verdict.terminate = false;
+      return verdict;
+    });
+    this.attachLifecycle(pi);
+  }
+
+  private async check(
+    event: { toolName: string; input?: unknown },
+  ): Promise<{ block: boolean; terminate: boolean; reason: string } | undefined> {
+    {
       const tier = this.fenceTier();
       if (!tier || tier === "mutate") return;
 
@@ -256,8 +274,10 @@ export class PrivilegeGuard {
         return;
       }
       return;
-    });
+    }
+  }
 
+  private attachLifecycle(pi: ExtensionAPI): void {
     // Fence activation: the fire prompt itself becomes the active user
     // message. Real user prompts have role "user"; pi-schedule's own custom
     // messages (notify/shell transcripts) carry role "custom" and are ignored,

@@ -1352,7 +1352,7 @@ describe("ScheduleRunner — compaction busy-wait", () => {
     });
 
     it("child process arms its tier and never fires jobs itself", async () => {
-      process.env["PI_SCHEDULE_CHILD_RUN"] = "run-child-1";
+      process.env["PI_SCHEDULE_CHILD_RUN"] = "00000000000000c1";
       process.env["PI_SCHEDULE_CHILD_TIER"] = "read_only";
       try {
         const h = makeHarness();
@@ -1362,6 +1362,13 @@ describe("ScheduleRunner — compaction busy-wait", () => {
         await h.emit("session_start", { reason: "startup" });
         expect(h.sent).toHaveLength(0);
         expect(h.privilege.pendingCount()).toBe(1);
+        // its own prompt arms the fence; a blocked tool is refused but the turn goes on
+        await h.emit("message_start", {
+          message: { role: "user", content: "[scheduled-task]\nrunId: 00000000000000c1\n" },
+        });
+        const verdict = await h.toolCall("bash", { command: "ls" });
+        expect(verdict?.block).toBe(true);
+        expect(verdict?.terminate).toBe(false);
       } finally {
         delete process.env["PI_SCHEDULE_CHILD_RUN"];
         delete process.env["PI_SCHEDULE_CHILD_TIER"];

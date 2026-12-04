@@ -189,6 +189,7 @@ export class ScheduleRunner {
     // from here — the launching session keeps doing that.
     const childRun = process.env[CHILD_RUN_ENV];
     if (childRun) {
+      this.privilege.terminateOnBlock = false;
       const tier = process.env[CHILD_TIER_ENV];
       this.privilege.register(
         childRun,
