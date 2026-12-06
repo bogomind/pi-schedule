@@ -145,7 +145,10 @@ export function startSession(opts: {
   const args = ["-p", "--name", `${opts.name} ${opts.runId}`];
   if (opts.model) args.push("--model", opts.model);
   if (opts.tools) args.push("--tools", opts.tools);
-  args.push(opts.body);
+  // ~/.pi-schedule/session-footer.md, when it exists, is added to every session job's prompt: one place for a rule
+  // all jobs share (what to report, in which form) instead of a copy in each job.
+  const footer = join(opts.dir, "..", "session-footer.md");
+  args.push(existsSync(footer) ? `${opts.body}\n\n${readFileSync(footer, "utf8").trim()}` : opts.body);
 
   let child;
   try {
