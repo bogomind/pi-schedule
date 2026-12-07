@@ -402,14 +402,13 @@ export class ScheduleRunner {
     this.lastErrorNotifyKey = key;
 
     const msg = `[pi-schedule] ${detail}`;
-    if (ctx.hasUI) ctx.ui.notify(msg, "error");
-    else console.error(msg);
+    // a ctx captured before a /reload throws on every access; a notice must never crash the host session
+    try { if (ctx.hasUI) ctx.ui.notify(msg, "error"); else console.error(msg); } catch { console.error(msg); }
   }
 
   /** Info-level notify (UI or console) — no cooldown; used once per wave. */
   private notifyInfo(ctx: ExtensionContext, msg: string): void {
-    if (ctx.hasUI) ctx.ui.notify(msg, "info");
-    else console.log(msg);
+    try { if (ctx.hasUI) ctx.ui.notify(msg, "info"); else console.log(msg); } catch { console.log(msg); }
   }
 
   /** Tell the user project jobs were held back by the trust gate (once per session_start wave). */
