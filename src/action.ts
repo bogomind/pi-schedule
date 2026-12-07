@@ -20,7 +20,8 @@ export const MAX_SHELL_TIMEOUT_MS = 10 * 60_000;
 export const MAX_SHELL_OUTPUT_CHARS = 8_000;
 /** kind=session: a fresh pi process may run a whole production phase. */
 export const DEFAULT_SESSION_TIMEOUT_MS = 2 * 60 * 60_000;
-export const MAX_SESSION_TIMEOUT_MS = 24 * 60 * 60_000;
+// bogo: a production tick runs until its piece is done (Vincent 12-07: no time limits); 365 days is "no deadline"
+export const MAX_SESSION_TIMEOUT_MS = 365 * 24 * 60 * 60_000;
 
 const ACTIONS = new Set<JobAction>(["prompt", "shell", "notify", "message", "session"]);
 const WAKE_ONS = new Set<WakeOn>(["always", "failure", "success", "never"]);
