@@ -11,7 +11,8 @@
  * run past its deadline is killed by the next tick of any open session.
  */
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   existsSync,
@@ -122,6 +123,28 @@ const WRAPPER =
   'elif [ "${PI_SCHEDULE_ATTEMPT:-1}" -lt "${PI_SCHEDULE_ATTEMPTS:-1}" ]; then s=retry; else s=error; fi; ' +
   '"$PI_SCHEDULE_HOOK" "$PI_SCHEDULE_JOB_NAME" "$s" "$c" "$PI_SCHEDULE_LOG" >/dev/null 2>&1; fi; exit "$c"';
 
+/** The session a `keep` job goes on in: the id in <jobId>.session, or a new one when there is none or the last run
+ *  asked for a new one (<jobId>.rotate, written by `touch "$PI_SCHEDULE_ROTATE"`). */
+export function keptSessionId(dir: string, jobId: string): string {
+  const file = join(dir, `${jobId}.session`), rotate = join(dir, `${jobId}.rotate`);
+  mkdirSync(dir, { recursive: true });
+  if (existsSync(file) && !existsSync(rotate)) {
+    const id = readFileSync(file, "utf8").trim();
+    if (id) return id;
+  }
+  const id = randomUUID();
+  writeFileSync(file, id + "\n");
+  rmSync(rotate, { force: true });
+  return id;
+}
+
+/** A `when` check: true when the job has nothing to do (the command exits non-zero or fails to run). */
+export function nothingToDo(when: string, cwd: string): { skip: boolean; why: string } {
+  const r = spawnSync("/bin/sh", ["-c", when], { cwd, encoding: "utf8", timeout: 120_000 });
+  const why = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim().split("\n").pop()?.slice(0, 200) ?? "";
+  return { skip: r.status !== 0, why: why || `exit ${r.status}` };
+}
+
 export function startSession(opts: {
   dir: string;
   jobId: string;
@@ -131,6 +154,7 @@ export function startSession(opts: {
   cwd: string;
   model?: string;
   tools?: string;
+  keep?: boolean;
   tier: PrivilegeTier;
   /** 1-based attempt number and how many attempts there are in all (1 = no retry). */
   attempt?: number;
@@ -142,7 +166,8 @@ export function startSession(opts: {
   // shortcut: logs are never pruned, add rotation when the folder gets large.
   const log = join(opts.dir, `${opts.jobId}.${opts.runId}.log`);
   const fd = openSync(log, "a");
-  const args = ["-p", "--name", `${opts.name} ${opts.runId}`];
+  const kept = opts.keep ? keptSessionId(opts.dir, opts.jobId) : undefined;
+  const args = kept ? ["-p", "--session-id", kept, "--name", opts.name] : ["-p", "--name", `${opts.name} ${opts.runId}`];
   if (opts.model) args.push("--model", opts.model);
   if (opts.tools) args.push("--tools", opts.tools);
   // ~/.pi-schedule/session-footer.md, when it exists, is added to every session job's prompt: one place for a rule
@@ -165,6 +190,7 @@ export function startSession(opts: {
         PI_SCHEDULE_ATTEMPT: String(opts.attempt ?? 1),
         PI_SCHEDULE_ATTEMPTS: String(opts.attempts ?? 1),
         PI_SCHEDULE_LOG: log,
+        PI_SCHEDULE_ROTATE: join(opts.dir, `${opts.jobId}.rotate`),
       },
     });
   } finally {

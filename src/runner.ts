@@ -48,6 +48,7 @@ import {
   CHILD_TIER_ENV,
   RETRY_DELAYS_MS,
   resolveSessionCwd,
+  nothingToDo,
   runningSession,
   startSession,
 } from "./session.js";
@@ -557,6 +558,12 @@ export class ScheduleRunner {
     }
 
     if (action === "session") {
+      const cwd = resolveSessionCwd(job.cwd, job.projectPath ?? ctx.cwd ?? this.cwd);
+      // a `when` check first: nothing to do means no model session at all (12-09: ~900 tick sessions a day said "No change")
+      if (job.when) {
+        const w = nothingToDo(job.when, cwd);
+        if (w.skip) return { detail: `when: nothing to do (${w.why})`, wokeAgent: false };
+      }
       const run = startSession({
         dir: this.sessionDir,
         jobId: job.id,
@@ -568,9 +575,10 @@ export class ScheduleRunner {
           source: opts.source,
           forced: opts.forced,
         }),
-        cwd: resolveSessionCwd(job.cwd, job.projectPath ?? ctx.cwd ?? this.cwd),
+        cwd,
         model: job.model,
         tools: job.tools,
+        keep: job.keep,
         tier: job.tier ?? DEFAULT_TIER,
         // a one-off job is not retried; a recurring one gets three more attempts after a failure
         attempt: (job.retries ?? 0) + 1,

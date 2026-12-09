@@ -143,6 +143,11 @@ export interface ScheduledJob {
   model?: string;
   /** Session only: comma-separated allowlist of tool names for the fresh pi process (pi --tools); default all. */
   tools?: string;
+  /** Session only: every fire goes on in one pi session (its id kept in <jobId>.session); the run asks for a new one
+   *  for the next fire with `touch "$PI_SCHEDULE_ROTATE"` (one session per task until it is done). */
+  keep?: boolean;
+  /** Session only: a shell check run first in the job's cwd; a non-zero exit means nothing to do, and no session starts. */
+  when?: string;
   /** Session only: failed runs in a row (a failed run is retried after 5, 15 and 30 minutes). */
   retries?: number;
   schedule: ScheduleSpec;
