@@ -16,6 +16,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   DEFAULT_JOB_ACTION,
@@ -204,6 +205,10 @@ export class ScheduleRunner {
       this.cwd = ctx.cwd;
       this.stopTicker();
       this.compacting = false; // fresh session cannot be mid-compaction
+      // bogo 12-15 (Vincent: jobs must not depend on an open session): with ~/.pi-schedule/daemon-only present, only the
+      // process started with PI_SCHEDULE_DAEMON=1 (systemd unit bogo-scheduler) fires jobs; every other session keeps the
+      // schedule tool but neither ticks nor fires on start
+      if (process.env.PI_SCHEDULE_DAEMON !== "1" && existsSync(join(homedir(), ".pi-schedule", "daemon-only"))) return;
 
       if (FIRE_ON_REASONS.has(event.reason)) {
         if (shouldSkipDueOnSessionStart(event.reason, this.hasInitialPrompt)) {
