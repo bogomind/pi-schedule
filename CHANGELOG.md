@@ -8,6 +8,8 @@ All notable changes to `pi-schedule`. Versions are tag-driven: pushing `vX.Y.Z` 
   (`src/session.ts`). It fires while the launching session is busy, runs one at a time per job, is killed past
   `timeoutMs` (default 2 h, max 24 h) and records `session exit=N log=<file>` in the ledger.
 - A fresh-session child enforces its tier and never ticks or fires other jobs.
+- A cut-off or overdue session run counts as running until its process group is gone (SIGTERM, then SIGKILL after 20 s),
+  and an ending run never removes a newer run's record.
 
 ## 0.6.1 - 2026-11-08
 
