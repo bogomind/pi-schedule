@@ -3,7 +3,7 @@
  *
  * Fires on:
  *  1. session_start (startup/new/resume) when jobs are due AND no CLI initial prompt
- *  2. an in-session ticker, only while idle
+ *  2. an in-session ticker; independent session jobs and bogo daemon shell checks also run while busy
  *
  * Action kinds (see action.ts):
  *  - prompt: inject isolated agent task (original behavior)
@@ -322,9 +322,10 @@ export class ScheduleRunner {
       } else {
         candidates = this.opts.store.dueJobs(ctx.cwd ?? this.cwd, now);
         if (meta.source === "tick" && !ctx.isIdle()) {
-          // A busy session cannot take a prompt, but a session job runs in
-          // its own process and does not need this session's turn.
-          candidates = candidates.filter((j) => j.action === "session");
+          // The daemon's own repair turn may wait for hours. Keep shell checks ticking;
+          // sendNow queues any wake as a follow-up without interrupting that turn.
+          const bogoDaemon = process.env.PI_SCHEDULE_DAEMON === "1" && process.env.BOGO_SCHEDULER === "daemon";
+          candidates = candidates.filter((j) => j.action === "session" || (bogoDaemon && j.action === "shell"));
         }
       }
 

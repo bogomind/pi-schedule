@@ -43,7 +43,9 @@ precision/recall hard to calibrate; PM ≠ retrospective memory.
 **Mitigation:**
 - Skip due checks only on process **`startup`** when pi was launched with a CLI
   initial prompt (`pi "…"`). `/new` and `/resume` still process due jobs.
-- Tick fires only when `ctx.isIdle()`
+- Tick holds prompts while busy. Fresh-session jobs run independently. Only on the dedicated
+  bogo daemon (`PI_SCHEDULE_DAEMON=1`, `BOGO_SCHEDULER=daemon`), due shell jobs also run during
+  a repair turn. Shell wakes queue as follow-ups; project trust, locks and fire caps still apply.
 - Subsequent multi-job deliveries use `deliverAs: "followUp"`
 
 ### 3. Missed window / backlog storm

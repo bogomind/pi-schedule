@@ -484,6 +484,32 @@ describe("ScheduleRunner — caps & gating", () => {
     expect(untouched).toBe(2); // not advanced, no ledger spam
   });
 
+  it("keeps bogo daemon shell checks ticking during repairs; only failures queue a follow-up", async () => {
+    const h = makeHarness({ idle: false, execResult: { code: 1 } });
+    const prompt = h.createGlobal();
+    const check = h.store.create({ name: "monitor", action: "shell", command: "false", prompt: "Verify the failure.",
+      schedule: parseSchedule("every 30m"), tier: "mutate", scope: "global", wakeOn: "failure" });
+    h.forceDue(prompt.id);
+    h.forceDue(check.id);
+    try {
+      vi.stubEnv("PI_SCHEDULE_DAEMON", "1");
+      vi.stubEnv("BOGO_SCHEDULER", undefined);
+      await h.runner.fireDue(h.ctx, { source: "tick" });
+      expect(h.execCalls).toHaveLength(0);
+      vi.stubEnv("BOGO_SCHEDULER", "daemon");
+      await h.runner.fireDue(h.ctx, { source: "tick" });
+      await h.runner.fireDue(h.ctx, { source: "tick" });
+      expect(h.execCalls).toHaveLength(1);
+      expect(h.sent).toHaveLength(1);
+      expect(h.sent[0]?.deliverAs).toBe("followUp");
+      expect(h.sent[0]?.content).toContain("shellStatus: failure");
+      expect(h.store.get(prompt.id, h.project)?.runCount).toBe(0);
+      expect(h.store.get(check.id, h.project)?.runCount).toBe(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("tick wave is a no-op while the agent is busy (not idle)", async () => {
     const h = makeHarness({ idle: false });
     const job = h.createGlobal();
