@@ -8,7 +8,10 @@
  * The process is detached, so it survives the session that launched it.
  *
  * One run per job at a time: a small state file records the live process. A
- * run past its deadline is killed by the next tick of any open session.
+ * run past its deadline is stopped by the next tick of any open session. The
+ * job counts as running until its whole process group is gone: pi can outlive
+ * the sh wrapper that started it by many minutes (12-15: a run recorded as
+ * ended posted 22 minutes later, beside the run that had replaced it).
  */
 
 import { spawn, spawnSync } from "node:child_process";
@@ -38,7 +41,14 @@ export interface SessionRun {
   startedAt: number;
   deadline: number;
   log: string;
+  /** When the overdue run was sent SIGTERM. */
+  stoppedAt?: number;
+  /** The wrapper died by a signal while pi, in the same group, went on. */
+  orphaned?: boolean;
 }
+
+/** An overdue run that is still there this long after SIGTERM gets SIGKILL. */
+export const STOP_GRACE_MS = 20_000;
 
 function stateFile(dir: string, jobId: string): string {
   return join(dir, `${jobId}.json`);
@@ -53,31 +63,51 @@ function alive(pid: number): boolean {
   }
 }
 
-/** The job's still-running session, or null. An overdue one is killed first. */
+/** Is any process of the run's group left? (The detached wrapper leads the group.) */
+const groupAlive = (pid: number): boolean => alive(-pid);
+
+function signalGroup(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    // already gone
+  }
+}
+
+function readRun(file: string): SessionRun | null {
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as SessionRun;
+  } catch {
+    return null;
+  }
+}
+
+/** The job's still-running session, or null. An overdue one is stopped, and counts as running until it is gone. */
 export function runningSession(
   dir: string,
   jobId: string,
   now: number = Date.now(),
 ): SessionRun | null {
   const file = stateFile(dir, jobId);
-  let run: SessionRun;
-  try {
-    run = JSON.parse(readFileSync(file, "utf8")) as SessionRun;
-  } catch {
-    return null;
-  }
+  const run = readRun(file);
+  if (!run) return null;
   if (!Number.isInteger(run.pid) || run.pid <= 1) {
     rmSync(file, { force: true });
     return null;
   }
-  if (alive(run.pid)) {
+  // Once the wrapper is gone the group only counts for a run known to have been cut off: after a normal end
+  // a stray background process must not hold the job.
+  if (alive(run.pid) || ((run.orphaned || run.stoppedAt) && groupAlive(run.pid))) {
     if (now < run.deadline) return run;
-    try {
-      process.kill(-run.pid, "SIGTERM"); // detached child leads its own process group
-    } catch {
-      // already gone
+    if (run.stoppedAt === undefined) {
+      run.stoppedAt = now;
+      writeFileSync(file, JSON.stringify(run));
+      signalGroup(run.pid, "SIGTERM");
+      report(dir, [run.name ?? jobId, "error", "timeout", run.log]);
+    } else if (now - run.stoppedAt >= STOP_GRACE_MS) {
+      signalGroup(run.pid, "SIGKILL");
     }
-    report(dir, [run.name ?? jobId, "error", "timeout", run.log]);
+    return run;
   }
   rmSync(file, { force: true });
   return null;
@@ -216,9 +246,21 @@ export function startSession(opts: {
   };
   const file = stateFile(opts.dir, opts.jobId);
   writeFileSync(file, JSON.stringify(run));
-  child.on("exit", (code) => {
-    rmSync(file, { force: true });
+  const finish = (code: number | null) => {
+    // only our own record: a newer run of the job may have written its own
+    if (readRun(file)?.runId === run.runId) rmSync(file, { force: true });
     opts.onExit(code, run);
+  };
+  child.on("exit", (code) => {
+    if (code !== null || !groupAlive(run.pid)) return finish(code);
+    const current = readRun(file);
+    if (current?.runId === run.runId) writeFileSync(file, JSON.stringify({ ...current, orphaned: true }));
+    const poll = setInterval(() => {
+      if (groupAlive(run.pid)) return;
+      clearInterval(poll);
+      finish(code);
+    }, 1_000);
+    poll.unref();
   });
   child.unref();
   return run;
