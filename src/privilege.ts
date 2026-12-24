@@ -201,12 +201,16 @@ export class PrivilegeGuard {
       const tier = this.fenceTier();
       if (!tier || tier === "mutate") {
         // The Bogo daemon also receives shell-failure follow-ups without a prompt tier. /tmp holds live chunks.
-        if (process.env.PI_SCHEDULE_DAEMON === "1" && process.env.BOGO_SCHEDULER === "daemon" && event.toolName === "bash") {
-          const command = String((event.input as { command?: string })?.command ?? "").replace(/\\\r?\n/g, " ");
-          if (/\bfind\s+(?:-[HLP]\s+)?["']?\/tmp\b/.test(command) && /(?:-delete\b|\brm\s)/.test(command) ||
+        if (process.env.PI_SCHEDULE_DAEMON === "1" && process.env.BOGO_SCHEDULER === "daemon") {
+          // Check the proposed script too: sweep-astra-tmp.sh removed live chunk links via a separate write and SSH call.
+          const args = event.input as { command?: string; content?: string; newText?: string; edits?: {newText?: string}[] };
+          const text = event.toolName === "bash" ? args?.command : event.toolName === "write" ? args?.content :
+            event.toolName === "edit" ? [args?.newText, ...(args?.edits ?? []).map(e => e.newText)].join("\n") : "";
+          const command = String(text ?? "").replace(/\\\r?\n/g, " ");
+          if ((/\bfind\s+(?:-[HLP]\s+)?["']?\/tmp\b/.test(command) && /(?:-delete\b|\brm\s)/.test(command)) ||
               /\brm\s+(?:-\S+\s+)*["']?\/tmp\/(?:\*|com\.google\.Chrome\.\*|remotion-[^\s]*\*)/.test(command)) {
             return { block: true, terminate: false,
-              reason: "Bogo: no /tmp sweeps. Aged files include active render chunks. Use ~/shorts/tools/reclaim.sh and verify reservations; do not interrupt producers." };
+              reason: "Bogo: no /tmp sweeps, including through helper scripts. Closed files and symlinks can belong to active renders. Use ~/shorts/tools/reclaim.sh and verify reservations; do not interrupt producers." };
           }
         }
         return;

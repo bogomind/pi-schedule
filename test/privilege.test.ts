@@ -460,6 +460,12 @@ it("refuses destructive /tmp sweeps only on the Bogo scheduler, including unscop
     vi.stubEnv("BOGO_SCHEDULER", "daemon");
     expect(await call("bash", {command})).toMatchObject({block:true, terminate:false});
     await startFire(RUN_A,"mutate");
+    const content = 'find /tmp -maxdepth 1 -mmin +180 > /tmp/.cands\nwhile read p; do rm -rf -- "$p"; done < /tmp/.cands';
+    expect((await call("write", {path:"helper.sh",content}))?.block).toBe(true);
+    expect((await call("edit", {path:"helper.sh",edits:[{newText:content}]}))?.block).toBe(true);
+    expect((await call("edit", {newText:content}))?.block).toBe(true);
+    expect(await call("write", {path:"status.md",content:"Keep /tmp links; use reclaim.sh."})).toBeUndefined();
+    expect(await call("read", {content})).toBeUndefined();
     for (const cmd of [command,"find /tmp -name x -exec rm -rf {} +", "sudo rm -rf /tmp/com.google.Chrome.*"]) {
       expect((await call("bash", {command:cmd}))?.block).toBe(true);
     }
