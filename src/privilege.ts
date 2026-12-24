@@ -199,7 +199,18 @@ export class PrivilegeGuard {
   ): Promise<{ block: boolean; terminate: boolean; reason: string } | undefined> {
     {
       const tier = this.fenceTier();
-      if (!tier || tier === "mutate") return;
+      if (!tier || tier === "mutate") {
+        // The Bogo daemon also receives shell-failure follow-ups without a prompt tier. /tmp holds live chunks.
+        if (process.env.PI_SCHEDULE_DAEMON === "1" && process.env.BOGO_SCHEDULER === "daemon" && event.toolName === "bash") {
+          const command = String((event.input as { command?: string })?.command ?? "").replace(/\\\r?\n/g, " ");
+          if (/\bfind\s+(?:-[HLP]\s+)?["']?\/tmp\b/.test(command) && /(?:-delete\b|\brm\s)/.test(command) ||
+              /\brm\s+(?:-\S+\s+)*["']?\/tmp\/(?:\*|com\.google\.Chrome\.\*|remotion-[^\s]*\*)/.test(command)) {
+            return { block: true, terminate: false,
+              reason: "Bogo: no /tmp sweeps. Aged files include active render chunks. Use ~/shorts/tools/reclaim.sh and verify reservations; do not interrupt producers." };
+          }
+        }
+        return;
+      }
 
       const name = event.toolName;
       const lower = name.toLowerCase();

@@ -9,7 +9,7 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PrivilegeGuard, privilegeMode } from "../src/privilege.js";
 import { buildFirePrompt } from "../src/prompt.js";
 import type { ScheduledJob } from "../src/types.js";
@@ -447,4 +447,24 @@ describe("PrivilegeGuard — strict read_only allowlist (P2 fix)", () => {
     process.env["PI_SCHEDULE_PRIVILEGE_MODE"] = "legacy";
     expect(privilegeMode()).toBe("legacy");
   });
+});
+
+
+it("refuses destructive /tmp sweeps only on the Bogo scheduler, including unscoped follow-ups", async () => {
+  const { call, startFire } = setup();
+  const command = "ssh astra-bogo 'sudo find /tmp -maxdepth 2 -type f -mmin +120 -size +5M -delete'";
+  try {
+    vi.stubEnv("PI_SCHEDULE_DAEMON", "1");
+    vi.stubEnv("BOGO_SCHEDULER", undefined);
+    expect(await call("bash", {command})).toBeUndefined();
+    vi.stubEnv("BOGO_SCHEDULER", "daemon");
+    expect(await call("bash", {command})).toMatchObject({block:true, terminate:false});
+    await startFire(RUN_A,"mutate");
+    for (const cmd of [command,"find /tmp -name x -exec rm -rf {} +", "sudo rm -rf /tmp/com.google.Chrome.*"]) {
+      expect((await call("bash", {command:cmd}))?.block).toBe(true);
+    }
+    for (const cmd of ["find /tmp -type f -size +5M", "ssh astra-bogo '~/shorts/tools/reclaim.sh'", "df -h /"]) {
+      expect(await call("bash", {command:cmd})).toBeUndefined();
+    }
+  } finally { vi.unstubAllEnvs(); }
 });
