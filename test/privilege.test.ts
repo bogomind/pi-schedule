@@ -474,3 +474,31 @@ it("refuses destructive /tmp sweeps only on the Bogo scheduler, including unscop
     }
   } finally { vi.unstubAllEnvs(); }
 });
+
+
+it("keeps the Telegram bot configuration out of Bogo tool calls and results", async () => {
+  const file = ".pi/pi-telegram.local.json";
+  const {call, startFire} = setup();
+  try {
+    vi.stubEnv("PI_SCHEDULE_DAEMON", "1");
+    vi.stubEnv("BOGO_SCHEDULER", undefined);
+    expect(await call("read", {path:file})).toBeUndefined();
+    vi.stubEnv("BOGO_SCHEDULER", "daemon");
+    expect(await call("bash", {command:`cat ${file}`})).toMatchObject({block:true, terminate:false});
+    await startFire(RUN_A, "mutate");
+    expect((await call("read", {path:file}))?.block).toBe(true);
+    expect((await call("write", {path:"helper.sh",content:`cat ${file}`}))?.block).toBe(true);
+    expect(await call("bash", {command:"bin/health.sh"})).toBeUndefined();
+    await startFire(RUN_B, "read_only");
+    expect((await call("read", {path:file}))?.block).toBe(true);
+    const handlers:Record<string,(e:unknown)=>unknown> = {};
+    new PrivilegeGuard().attach({on:(name:string, cb:(e:unknown)=>unknown)=>{handlers[name]=cb;}} as unknown as ExtensionAPI);
+    const fake = "12345678:" + "TEST_".repeat(7);
+    for (const event of [{content:[{type:"text",text:fake}]},{content:[],details:{test:fake}},{content:[],structuredContent:[fake]}]) {
+      const result = await handlers.tool_result!(event);
+      expect(result).toMatchObject({isError:true, details:{}});
+      expect(JSON.stringify(result)).not.toContain(fake);
+    }
+    expect(await handlers.tool_result!({content:[{type:"text",text:"telegram session up"}]})).toBeUndefined();
+  } finally { vi.unstubAllEnvs(); }
+});

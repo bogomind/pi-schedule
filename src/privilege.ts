@@ -49,6 +49,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { firePromptRunId } from "./prompt.js";
 import type { FireCompletionMeta, PrivilegeTier } from "./types.js";
 
+const bogoScheduler = () => process.env.PI_SCHEDULE_DAEMON === "1" && process.env.BOGO_SCHEDULER === "daemon";
 const MUTATE_TOOLS = new Set(["edit", "write", "bash"]);
 /** Arbitrary-execution surfaces blocked under suggest (drafting tools stay open). */
 const SUGGEST_BLOCK = new Set([
@@ -191,6 +192,15 @@ export class PrivilegeGuard {
       if (verdict && !this.terminateOnBlock) verdict.terminate = false;
       return verdict;
     });
+    pi.on("tool_result", event => {
+      // Discard the whole result, including the structured copy, if an indirect read brought in a bot credential.
+      if (!bogoScheduler()) return;
+      const botKey = /\d{6,15}:[\w-]{30,}/;
+      if (event.content.some(c => c.type === "text" && botKey.test(c.text)) ||
+          botKey.test(JSON.stringify([event.details, event.structuredContent]))) {
+        return {content:[{type:"text", text:"Withheld sensitive Telegram output. Use the status helper instead."}], details:{}, isError:true};
+      }
+    });
     this.attachLifecycle(pi);
   }
 
@@ -198,10 +208,14 @@ export class PrivilegeGuard {
     event: { toolName: string; input?: unknown },
   ): Promise<{ block: boolean; terminate: boolean; reason: string } | undefined> {
     {
+      // All Bogo tiers, including session jobs and shell follow-ups: do not read bot configuration into a transcript.
+      if (bogoScheduler() && /pi-telegram\.local\.json/i.test(JSON.stringify(event.input ?? {}))) {
+        return { block:true, terminate:false, reason:"Bot configuration is private. Check service status with bin/health.sh; do not print credentials." };
+      }
       const tier = this.fenceTier();
       if (!tier || tier === "mutate") {
         // The Bogo daemon also receives shell-failure follow-ups without a prompt tier. /tmp holds live chunks.
-        if (process.env.PI_SCHEDULE_DAEMON === "1" && process.env.BOGO_SCHEDULER === "daemon") {
+        if (bogoScheduler()) {
           // Check the proposed script too: sweep-astra-tmp.sh removed live chunk links via a separate write and SSH call.
           const args = event.input as { command?: string; content?: string; newText?: string; edits?: {newText?: string}[] };
           const text = event.toolName === "bash" ? args?.command : event.toolName === "write" ? args?.content :
